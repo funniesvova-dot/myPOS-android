@@ -1,0 +1,75 @@
+name: Build myPOS APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Find the app folder (and add any missing config files)
+        run: |
+          set -e
+          echo "Files in the repository:"; find . -path ./.git -prune -o -type f -print | head -60
+          IDX=$(find . -path ./node_modules -prune -o -path '*/www/index.html' -print | head -1)
+          if [ -z "$IDX" ]; then
+            echo "::error::Could not find www/index.html. Upload the contents of the myPOS zip so that a 'www' folder (containing index.html and a 'js' folder) is in the repository."
+            exit 1
+          fi
+          DIR=$(dirname "$(dirname "$IDX")")
+          echo "App folder: $DIR"
+          echo "PROJECT_DIR=$DIR" >> "$GITHUB_ENV"
+          cd "$DIR"
+          if [ ! -f package.json ]; then
+            cat > package.json <<'JSON'
+          {
+            "name": "mypos",
+            "version": "1.0.0",
+            "private": true,
+            "dependencies": {
+              "@capacitor/android": "^7.0.0",
+              "@capacitor/core": "^7.0.0",
+              "@capacitor/filesystem": "^7.0.0",
+              "@capacitor/share": "^7.0.0"
+            },
+            "devDependencies": { "@capacitor/cli": "^7.0.0" }
+          }
+          JSON
+          fi
+          if [ ! -f capacitor.config.json ]; then
+            cat > capacitor.config.json <<'JSON'
+          { "appId": "biz.mypos.app", "appName": "myPOS", "webDir": "www", "server": { "androidScheme": "https" } }
+          JSON
+          fi
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install packages
+        run: cd "$PROJECT_DIR" && npm install
+
+      - name: Create the Android project (first run only)
+        run: |
+          cd "$PROJECT_DIR"
+          if [ ! -d android ]; then npx cap add android; fi
+          npx cap sync android
+          ls android
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Build debug APK
+        run: cd "$PROJECT_DIR/android" && chmod +x gradlew && ./gradlew assembleDebug --no-daemon
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: myPOS-apk
+          path: ${{ env.PROJECT_DIR }}/android/app/build/outputs/apk/debug/app-debug.apk
